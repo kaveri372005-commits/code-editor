@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Collaborative Code Editor — Create / Random Rooms</title>
+
+<!-- CodeMirror -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/theme/dracula.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/clike/clike.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/javascript/javascript.min.js"></script>
+
+<!-- Firebase -->
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+
+<style>
+body,html{margin:0;padding:0;height:100%;background:#1e1e1e;color:white;font-family:Arial;}
+.app{display:flex;height:100vh;}
+.sidebar{width:300px;background:#252526;padding:14px;box-sizing:border-box;}
+.main{flex:1;display:flex;flex-direction:column;padding:8px;}
+h3{margin:0 0 10px 0}
+.inputField{width:100%;padding:8px;border-radius:6px;border:1px solid #3a3a3a;background:#222;color:#fff;box-sizing:border-box}
+.btn{width:100%;padding:8px;margin-top:8px;border-radius:6px;background:#0e639c;border:none;color:white;cursor:pointer}
+.smallBtn{padding:6px;margin-top:6px;border-radius:6px;background:#444;border:none;color:white;cursor:pointer}
+.row{display:flex;gap:8px}
+.shareBox{margin-top:8px;padding:8px;background:#1b1b1b;border-radius:6px;border:1px solid #333;font-size:13px;word-break:break-all}
+
+.terminal-container {
+  height: 160px;
+  min-height: 60px;
+  background: #1e1e1e;
+  border-top: 1px solid #333;
+  display: flex;
+  flex-direction: column;
+  resize: vertical;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.terminal-header {
+  background: #2d2d2d;
+  padding: 6px 10px;
+  font-size: 13px;
+  border-bottom: 1px solid #333;
+  display: flex;
+  align-items: center;
+}
+.terminal-title { color: #cfcfcf; font-weight:600; }
+.terminal-controls { margin-left: auto; display:flex; gap:8px; align-items:center; }
+.terminal-controls button {
+  background:#444;
+  color:white;
+  border:none;
+  padding:5px 8px;
+  border-radius:4px;
+  cursor:pointer;
+  font-size:13px;
+}
+.terminal-content {
+  flex: 1;
+  overflow: auto;
+  padding: 10px;
+  background: #000;
+  color: #0f0;
+  font-family: monospace;
+  white-space: pre-wrap;
+  font-size:13px;
+  box-sizing: border-box;
+}
+
+textarea.CodeMirror, .CodeMirror { height: calc(100vh - 220px) !important; }
+.note{font-size:12px;color:#9a9a9a;margin-top:6px}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <div class="sidebar">
+    <h3>Collab Editor</h3>
+
+    <div>
+      <button id="createRandomBtn" class="btn">Create Random Room</button>
+      <div class="note">Random rooms are private and hard to guess. Share the link to invite others.</div>
+    </div>
+
+    <hr style="margin:10px 0;border:none;border-top:1px solid #2e2e2e">
+
+    <div>
+      <label style="font-size:13px">Create custom room (optional)</label>
+      <input id="customInput" class="inputField" placeholder="type custom room id (letters, numbers, dash)" />
+      <button id="createCustomBtn" class="smallBtn">Create Custom Room</button>
+      <div class="note">If the custom ID already exists, you'll be asked to choose another to avoid accidental takeover.</div>
+    </div>
+
+    <hr style="margin:10px 0;border:none;border-top:1px solid #2e2e2e">
+
+    <div>
+      <label style="font-size:13px">Or join an existing room</label>
+      <input id="roomInput" class="inputField" placeholder="Enter room id and click Join"/>
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button id="joinBtn" class="smallBtn">Join</button>
+        <button id="copyLinkBtn" class="smallBtn">Copy Link</button>
+      </div>
+    </div>
+
+    <div id="shareArea" class="shareBox" style="display:none;margin-top:10px;"></div>
+
+    <div style="margin-top:10px">
+      <label>Language</label>
+      <select id="langSelect" class="inputField" style="margin-top:6px">
+        <option value="c">C</option>
+        <option value="cpp">C++</option>
+        <option value="java">Java</option>
+        <option value="python" selected>Python</option>
+        <option value="javascript">JavaScript</option>
+      </select>
+      <button id="runBtn" class="btn">Run</button>
+    </div>
+
+    <div class="note" style="margin-top:12px">Users in room:</div>
+    <div id="presenceList" class="note">—</div>
+  </div>
+
+  <div class="main">
+    <textarea id="editor"></textarea>
+
+    <!-- ==== TERMINAL + NEW STDIN BOX ==== -->
+    <div style="display:flex; gap:10px; margin-top:10px;">
+      
+      <!-- ORIGINAL TERMINAL (unchanged) -->
+      <div style="flex:1;">
+        <div class="terminal-container" id="terminalBox">
+          <div class="terminal-header">
+            <div class="terminal-title">Terminal</div>
+            <div class="terminal-controls">
+              <button id="clearTerminalBtn" title="Clear terminal">Clear</button>
+              <button id="toggleTerminal" title="Hide/Show terminal">Hide</button>
+            </div>
+          </div>
+          <div class="terminal-content" id="console">Console output...</div>
+        </div>
+      </div>
+
+      <!-- NEW STDIN BOX -->
+      <div style="width:250px; background:#1b1b1b; border:1px solid #333; border-radius:6px; padding:10px; color:white;">
+        <h4 style="margin-top:0;">Program Input (stdin)</h4>
+        <textarea id="stdinBox" style="width:100%; height:140px; background:#000; color:#0f0; border:1px solid #444; border-radius:4px; padding:8px; resize:none;"></textarea>
+      </div>
+
+    </div>
+
+  </div>
+</div>
+
+<script>
+/* Firebase */
+const firebaseConfig = {
+  apiKey: "AIzaSyARIGLS34ldDKNkZxFXr4clHaXvHMfwe84",
+  authDomain: "collab-faeb7.firebaseapp.com",
+  databaseURL: "https://collab-faeb7-default-rtdb.firebaseio.com",
+  projectId: "collab-faeb7",
+  storageBucket: "collab-faeb7.firebasestorage.app",
+  messagingSenderId: "795423480320",
+  appId: "1:795423480320:web:8dab0f30be7bc7565116e5",
+  measurementId: "G-VM6Z3JDQEB"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+const JUDGE0_BASE = "https://ce.judge0.com";
+const JUDGE0_HEADERS = {"Content-Type":"application/json"};
+
+/* Editor */
+let editor = CodeMirror.fromTextArea(document.getElementById("editor"), {
+  mode: "python", theme: "dracula", lineNumbers: true
+});
+
+function log(msg){
+  const c = document.getElementById("console");
+  c.textContent += "\n" + msg;
+  c.scrollTop = c.scrollHeight;
+}
+
+/* Room system (unchanged) */
+let room = null;
+let clientId = "c-" + Math.random().toString(36).slice(2,8);
+let localChange = false;
+
+function randomId(length=7){
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let id = "";
+  for(let i=0;i<length;i++) id += chars[Math.floor(Math.random()*chars.length)];
+  return id;
+}
+function roomExists(id){
+  return db.ref("rooms/"+id).once("value").then(snap => !!snap.val());
+}
+
+document.getElementById("createRandomBtn").onclick = async () => {
+  let id = randomId(7);
+  let tries = 0;
+  while(await roomExists(id) && tries < 6){
+    id = randomId(7); tries++;
+  }
+  if(await roomExists(id)){
+    alert("Couldn't generate unique id, try again.");
+    return;
+  }
+  createAndShareRoom(id);
+};
+
+document.getElementById("createCustomBtn").onclick = async () => {
+  const id = document.getElementById("customInput").value.trim();
+  if(!id) return alert("Enter a custom id.");
+  if(!/^[a-zA-Z0-9\\-_.]{2,64}$/.test(id)) return alert("Invalid ID format.");
+  if(await roomExists(id)) return alert("Room exists. Choose another or join it.");
+  createAndShareRoom(id);
+};
+
+async function createAndShareRoom(id){
+  await db.ref("rooms/"+id+"/meta").set({createdBy: clientId, ts: Date.now()});
+  joinRoom(id);
+  const url = window.location.origin + window.location.pathname + "?room=" + encodeURIComponent(id);
+  const shareArea = document.getElementById("shareArea");
+  shareArea.style.display = "block";
+  shareArea.textContent = "Share this link:\n" + url;
+
+  document.getElementById("copyLinkBtn").onclick = () => {
+    navigator.clipboard.writeText(url).then(()=>alert("Copied!"));
+  };
+}
+
+document.getElementById("joinBtn").onclick = () => {
+  const id = document.getElementById("roomInput").value.trim();
+  if(!id) return alert("Enter room id.");
+  joinRoom(id);
+};
+
+async function joinRoom(id){
+  room = id;
+  log("Joined room: " + id);
+
+  db.ref("rooms/"+room+"/content").on("value", snap => {
+    const data = snap.val();
+    if(!data) return;
+    if(data.clientId !== clientId){
+      if(editor.getValue() !== data.text){
+        localChange = true;
+        editor.setValue(data.text);
+        log("[Sync] Updated from remote");
+        setTimeout(()=>localChange=false, 60);
+      }
+    }
+  });
+
+  db.ref("rooms/"+room+"/users").on("value", snap => {
+    const users = Object.values(snap.val()||{}).join(", ");
+    document.getElementById("presenceList").textContent = users || "—";
+  });
+
+  await db.ref("rooms/"+room+"/users/"+clientId).set(clientId);
+  db.ref("rooms/"+room+"/users/"+clientId).onDisconnect().remove();
+}
+
+editor.on("change", () => {
+  if(!room || localChange) return;
+  db.ref("rooms/"+room+"/content").set({
+    text: editor.getValue(),
+    clientId
+  });
+});
+
+(function autoJoinFromURL(){
+  const params = new URLSearchParams(window.location.search);
+  const autoRoom = params.get("room");
+  if(autoRoom){
+    joinRoom(autoRoom);
+    document.getElementById("roomInput").value = autoRoom;
+    log("Auto-joined room: " + autoRoom);
+  }
+})();
+
+/* Run Code (modified only to add stdin) */
+const originalRun = async () => {
+  const lang = document.getElementById("langSelect").value;
+  const code = editor.getValue();
+  const stdinText = window.stdinOverride || "";
+
+  log("Running...");
+
+  const language_ids = {c:50, cpp:54, java:62, python:71, javascript:63};
+  const payload = {language_id: language_ids[lang], source_code: code, stdin: stdinText};
+
+  try {
+    const res = await fetch(`${JUDGE0_BASE}/submissions?base64_encoded=false&wait=true`, {
+      method: "POST", headers: JUDGE0_HEADERS, body: JSON.stringify(payload)
+    });
+    const out = await res.json();
+    if(out.compile_output) log("Compile Error:\n" + out.compile_output);
+    if(out.stderr) log("Error:\n" + out.stderr);
+    if(out.stdout) log("Output:\n" + out.stdout);
+  } catch(e){
+    log("Judge0 error: " + e.message);
+  }
+};
+
+document.getElementById("runBtn").onclick = async () => {
+  window.stdinOverride = document.getElementById("stdinBox").value;
+  await originalRun();
+};
+
+/* Terminal Controls */
+(function(){
+  const terminalBox = document.getElementById('terminalBox');
+  const consoleEl = document.getElementById('console');
+  const clearBtn = document.getElementById('clearTerminalBtn');
+  const toggleBtn = document.getElementById('toggleTerminal');
+
+  clearBtn.addEventListener('click', ()=> consoleEl.textContent = '');
+
+  let visible = true;
+  toggleBtn.addEventListener('click', ()=> {
+    if(visible){
+      terminalBox.style.height = '36px';
+      toggleBtn.textContent = 'Show';
+      visible = false;
+    } else {
+      terminalBox.style.height = '160px';
+      toggleBtn.textContent = 'Hide';
+      visible = true;
+    }
+  });
+})();
+</script>
+</body>
+</html>
